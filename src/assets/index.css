@@ -834,6 +834,20 @@
   flex-direction: column;
 }
 
+/*
+ * Keeps a dialog's content inside the dialog's width. A grid item's default `min-width: auto`
+ * makes the grid column at least as wide as the item's longest unbreakable line, so one
+ * commit subject in the Move tag dialog's commit picker widened the whole column, and the
+ * notes under it ran out past the dialog's edge. With `min-width: 0` the column is the
+ * dialog's width, a `truncate` inside an item shortens the line, and text wraps. In the base
+ * layer so that a `min-w-*` class on an item still wins.
+ */
+@layer base {
+  [data-slot="dialog-content"] .grid > * {
+    min-width: 0;
+  }
+}
+
 /* Inset field for text inputs, text areas and dropdowns. */
 @utility well {
   background-color: var(--input);

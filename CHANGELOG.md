@@ -5,6 +5,8 @@ release moves those lines under its version number.
 
 ## Unreleased
 
+- Keep a dialog's contents inside the dialog: a long commit subject in a commit dropdown, such as the one in Move Tag, widened its column past the dialog's edge, taking the notes under it along. The subject is now cut short with "…", and the text under it wraps
+
 ## 0.6.12 (2026-11-27)
 
 - Show core.sshCommand in Repository Settings as an explained setting, with the key file it names shown under it and a list of the keys in ~/.ssh to choose from, so the SSH key Git uses for a repository can be seen, changed and removed there. It used to be an unexplained row under Other settings
