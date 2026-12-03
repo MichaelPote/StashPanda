@@ -151,7 +151,7 @@ pub fn load_rsa(path: &str, text: &str, passphrase: Option<&str>) -> Result<ssh_
     };
     let der = decrypt(path, &pem, pass)?;
     use pkcs1::DecodeRsaPrivateKey;
-    let rsa_key = rsa::RsaPrivateKey::from_pkcs1_der(&der).map_err(|_| wrong_passphrase(path))?;
+    let rsa_key = rsa::PrivateKey::from_pkcs1_der(&der).map_err(|_| wrong_passphrase(path))?;
     let pair = ssh_key::private::RsaKeypair::try_from(rsa_key).map_err(|e| GitError::KeyParseError {
         path: path.to_string(),
         format: "legacy PEM".into(),

@@ -44,11 +44,11 @@ tauri-plugin-window-state = "2"
 tauri-specta = { version = "=2.0.0-rc.25", features = ["derive", "typescript"] }
 specta = { version = "=2.0.0-rc.25", features = ["derive", "serde_json"] }
 specta-typescript = "=0.0.12"
-russh = { version = "0.64.1", default-features = false, features = ["ring", "rsa"] }
-russh-config = "0.58.0"
-ssh-key = { version = "=0.7.0-rc.11", features = ["ppk", "ed25519", "rsa", "ecdsa", "dsa", "encryption", "std", "alloc", "getrandom"] }
-rsa = "=0.10.0-rc.18"
-pkcs1 = "=0.8.0-rc.4"
+russh = { version = "0.65.4", default-features = false, features = ["ring", "rsa"] }
+russh-config = "0.65.3"
+ssh-key = { version = "=0.7.0-rc.12", features = ["ppk", "ed25519", "rsa", "ecdsa", "dsa", "encryption", "std", "alloc", "getrandom"] }
+rsa = "0.10"
+pkcs1 = "0.8"
 aes = "0.9"
 cbc = "0.2"
 des = "0.9.0"
