@@ -14,6 +14,7 @@ import {
   type GraphRow,
   type GraphSnapshotEvent,
   type OperationProgress,
+  type RefEntry,
   type RefsSnapshot,
   type RepoChangedEvent,
   type RepoInfo,
@@ -27,6 +28,7 @@ import {
 } from "@/lib/bindings";
 import { DEFAULT_COMPARISON, type ConflictComparison } from "@/lib/conflicts";
 import { errorMessage, IpcError, unwrap } from "@/lib/ipc";
+import { BRANCH_PING_MS, newBranches } from "@/lib/branchPing";
 import { busyAfter } from "@/lib/busyAfter";
 import { oncePerKey } from "@/lib/oncePerKey";
 import { ROW_HEIGHT } from "@/lib/graph/paths";
@@ -193,6 +195,18 @@ export interface RepoSession {
   stashConflict: string | null;
   /** The fetch, pull or push running in this repository, shown in the status bar. */
   operation: RunningOperation | null;
+  /**
+   * Full names of the branches there were when a fetch, pull or sync started (`runOperation`), so
+   * that the branch lists it loads can say which branches are new. Null once a branch list has
+   * loaded after it finished.
+   */
+  branchesBefore: Set<string> | null;
+  /**
+   * Branches a fetch, pull or sync brought in during the last `BRANCH_PING_MS`, by full name, with
+   * the `Date.now()` time each appeared: the Branches panel draws a fading pill around them.
+   * Replaced, never mutated.
+   */
+  branchPings: Map<string, number>;
   /**
    * True while a write to this repository (a commit, a checkout, staging, a fetch, pull or push,
    * anything that goes through `runOp`) has been running for longer than `WORKING_AFTER_MS`.
@@ -606,6 +620,7 @@ export const useSessionsStore = defineStore("sessions", () => {
         if (!isLatest()) return;
         const before = session.refs;
         session.refs = refs;
+        pingNewBranches(session, refs.refs);
         // A push or fetch from outside the app may have pushed tags too. The app's own fetch,
         // pull and push ask the remotes when they finish (`runOperation`).
         if (before && !session.operation && remoteBranchesMoved(before.refs, refs.refs)) {
@@ -614,6 +629,30 @@ export const useSessionsStore = defineStore("sessions", () => {
       })(),
       loadStashes(session),
     ]);
+  }
+
+  /**
+   * Pings the branches in `refs` that were not there when the fetch, pull or sync started. A list
+   * that loads while it runs pings what has arrived so far, and those count as known from then on,
+   * so they are not pinged again. The first list that loads after it finished is the last to
+   * compare: `runOp` asks for it before `runOperation` clears `operation`, and `startLoad` drops
+   * any older request that answers later.
+   */
+  function pingNewBranches(session: RepoSession, refs: readonly RefEntry[]): void {
+    const before = session.branchesBefore;
+    if (!before) return;
+    const fresh = newBranches(before, refs);
+    if (session.operation === null) session.branchesBefore = null;
+    else if (fresh.length > 0) session.branchesBefore = new Set([...before, ...fresh.map((b) => b.fullName)]);
+    if (fresh.length === 0) return;
+    const now = Date.now();
+    const pings = new Map(session.branchPings);
+    for (const b of fresh) pings.set(b.fullName, now);
+    session.branchPings = pings;
+    setTimeout(() => {
+      const kept = [...session.branchPings].filter(([, at]) => Date.now() - at < BRANCH_PING_MS);
+      if (kept.length !== session.branchPings.size) session.branchPings = new Map(kept);
+    }, BRANCH_PING_MS);
   }
 
   async function loadStashes(session: RepoSession): Promise<void> {
@@ -749,6 +788,8 @@ export const useSessionsStore = defineStore("sessions", () => {
         autoFetchFailed: false,
         stashConflict: null,
         operation: null,
+        branchesBefore: null,
+        branchPings: new Map(),
         working: false,
         conflictComparison: DEFAULT_COMPARISON,
       });

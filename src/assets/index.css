@@ -672,6 +672,32 @@
   background-color: var(--row-selected);
 }
 
+/* A branch a fetch, pull or sync brought in (BranchesPanel.vue): a pill in its lane colour behind
+   its row, which stays bright for a second and then fades to nothing. The 10s is BRANCH_PING_MS in
+   lib/branchPing.ts. The element sets `--ping` to the colour, and a negative animation-delay of
+   the time since the branch appeared, so a pill drawn again (after switching tabs) carries on
+   from where its fade had got to. */
+@utility branch-ping {
+  border: 1.5px solid var(--ping);
+  border-radius: 9999px;
+  background-color: color-mix(in oklch, var(--ping) 35%, transparent);
+  box-shadow: 0 0 6px color-mix(in oklch, var(--ping) 60%, transparent);
+  animation: branch-ping 10s linear forwards;
+  pointer-events: none;
+}
+@keyframes branch-ping {
+  0% {
+    opacity: 1;
+  }
+  10% {
+    opacity: 1;
+    animation-timing-function: ease-in-out;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 /* Selected file row: the band is the file's state chip background. */
 @utility band-added {
   background-color: var(--band-added);

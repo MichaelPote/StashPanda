@@ -22,6 +22,7 @@ import {
   type SyncResult,
   type TagsToPush,
 } from "@/lib/bindings";
+import { branchNames } from "@/lib/branchPing";
 import { hasConflictMarkers, OPERATION_VERBS, operationNames, takeAllChoices, takeAllText, type OperationNames, type TakeAll } from "@/lib/conflicts";
 import { pathBasename } from "@/lib/format";
 import { mergeEditorReason } from "@/lib/fileViews";
@@ -575,6 +576,11 @@ export async function runOperation<T = OpResult>(
   const session = sessions.sessions.get(key);
   const opId = crypto.randomUUID();
   if (session) session.operation = { opId, title, line: "", cancellable: true, stopping: false, command };
+  // What there is now, so the branch lists that load meanwhile and after can ping the new ones.
+  // An earlier list still waiting for its last load is older, so it is kept.
+  if (session?.refs && (command === "fetch" || command === "pull" || command === "sync")) {
+    session.branchesBefore ??= branchNames(session.refs.refs);
+  }
   try {
     return await runOp(key, () => start(opId), opId);
   } finally {

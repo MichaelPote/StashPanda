@@ -823,6 +823,22 @@ row of the stash's first parent (`StashEntry.parent`), in that row's lane colour
 rebuilt, so a stash on a commit that is hidden has no pill. Clicking a stash selects that commit.
 IDs of stashes that are gone are dropped from the list when the stashes reload.
 
+### New branches after a fetch
+
+A branch that a fetch, pull or sync brings in, the automatic fetch included, gets a pill in its
+lane colour in the Branches panel, which fades out over `BRANCH_PING_MS` (10 seconds,
+`lib/branchPing.ts`). `runOperation` saves the session's branch names in `branchesBefore` when
+the operation starts. Every branch list that `loadRefs` applies is compared with that list
+(`newBranches`), and new branches go into `branchPings` with the time they appeared. The
+comparison has to happen in `loadRefs`, because `runOp` starts the reload of refs after the
+operation and does not wait for it. A list that loads while the operation runs pings what has
+arrived so far. The first list that loads after it has finished ends the comparison: `startLoad`
+drops any older request that answers later. A remote with no branches in `branchesBefore` is new
+(just added), and its branches are not pinged. The panel opens the section, the remote's group and
+the folders of each pinged branch (`keysToOpen`). It draws the pill with a negative
+`animation-delay` of the time since the branch appeared, so a tab switch mid-fade does not
+restart it.
+
 ### Loading and refreshing
 
 ```

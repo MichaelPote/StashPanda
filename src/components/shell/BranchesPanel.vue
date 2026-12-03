@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive } from "vue";
+import { computed, reactive, watch } from "vue";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -23,6 +23,7 @@ import RefToggleTag from "@/components/shell/RefToggleTag.vue";
 import RemoteTagContextMenu from "@/components/graph/RemoteTagContextMenu.vue";
 import StashContextMenu from "@/components/graph/StashContextMenu.vue";
 import BranchName from "@/components/shell/BranchName.vue";
+import { keysToOpen, LOCAL_FOLDER_KEY, remoteFolderKey } from "@/lib/branchPing";
 import { branchTreeRows, nameParts } from "@/lib/branchTree";
 import { formatRelativeTime } from "@/lib/format";
 import { openRemoteDialog, pushTags, pushTagsReason, remoteReason, requestCheckout } from "@/lib/repoActions";
@@ -120,6 +121,38 @@ function toggle(key: string): void {
   else collapsed.add(key);
 }
 
+/** Opens a group, a remote's own group included, which would otherwise start collapsed. */
+function open(key: string): void {
+  remotesInitialised.add(key);
+  collapsed.delete(key);
+}
+
+/** Branches a fetch, pull or sync just brought in, with the time each appeared. */
+const pings = computed(() => active.value?.branchPings ?? new Map<string, number>());
+
+/** A newly pinged branch's row has to show: open its section, its remote and its folders. */
+watch(pings, (now, before) => {
+  for (const [fullName, at] of now) {
+    if (before?.get(fullName) === at) continue;
+    const entry = refs.value?.refs.find((r) => r.fullName === fullName);
+    if (entry) for (const key of keysToOpen(entry)) open(key);
+  }
+});
+
+/**
+ * Where a pinged branch's pill goes and what colour it is: from 4px before the tag, which comes
+ * after the row's indent and the 12px slot for the checked-out dot and its gap, in the branch's
+ * lane colour. The negative delay carries the fade on from the moment the branch appeared.
+ */
+function pingStyle(entry: RefEntry, base: number, depth: number, at: number): Record<string, string> {
+  const colour = colourOf(entry);
+  return {
+    left: `calc(${base - 4}px + ${depth * 1.125}rem + 12px + 0.375rem)`,
+    "--ping": colour !== null ? laneColour(colour) : "var(--primary)",
+    animationDelay: `-${Math.max(0, Date.now() - at)}ms`,
+  };
+}
+
 /**
  * A heading's click, from the main button only. WebKitGTK (the Linux build) also sends a click
  * for a right-click, with `button` 0 but the right button still held in `buttons`, so opening a
@@ -130,11 +163,11 @@ function onHeadingClick(event: MouseEvent, key: string): void {
 }
 
 /** Local branches in folders by the parts of their names (`feature/email` in `feature`). */
-const localRows = computed(() => branchTreeRows(locals.value, (b) => b.short, "folder:local:", isOpen));
+const localRows = computed(() => branchTreeRows(locals.value, (b) => b.short, LOCAL_FOLDER_KEY, isOpen));
 
 /** Each remote's branches in folders the same way, by their names on the remote. */
 const remoteRows = computed(() =>
-  remoteGroups.value.map((group) => ({ ...group, rows: branchTreeRows(group.branches, remoteShort, `folder:remote:${group.name}:`, isOpen) })),
+  remoteGroups.value.map((group) => ({ ...group, rows: branchTreeRows(group.branches, remoteShort, remoteFolderKey(group.name), isOpen) })),
 );
 
 /**
@@ -297,12 +330,21 @@ async function reveal(entry: RefEntry): Promise<void> {
                   <div
                     role="button"
                     tabindex="0"
-                    :class="cn('flex h-(--row-h) w-full items-center gap-1.5 pr-2 text-left', selectedOid === row.entry.target ? 'row-selected' : 'hover:bg-row-hover')"
+                    :class="cn('relative isolate flex h-(--row-h) w-full items-center gap-1.5 pr-2 text-left', selectedOid === row.entry.target ? 'row-selected' : 'hover:bg-row-hover')"
                     :style="indent(12, row.depth)"
                     @click="reveal(row.entry)"
                     @dblclick="checkoutOnDoubleClick(row.entry)"
                     @keydown.enter="reveal(row.entry)"
                   >
+                    <!-- A new branch's fading pill, behind the row's contents but over its background
+                         (the row is isolated). Keyed by the time, so a branch pinged again starts over. -->
+                    <span
+                      v-if="pings.has(row.entry.fullName)"
+                      :key="pings.get(row.entry.fullName)"
+                      class="branch-ping absolute inset-y-px right-1 -z-10"
+                      :style="pingStyle(row.entry, 12, row.depth, pings.get(row.entry.fullName)!)"
+                      aria-hidden="true"
+                    />
                     <!-- The checked-out branch: the graph's HEAD dot (GraphLanesSvg.vue), same size and colour. -->
                     <svg
                       v-if="row.entry.isHead"
@@ -412,12 +454,19 @@ async function reveal(entry: RefEntry): Promise<void> {
                       <div
                         role="button"
                         tabindex="0"
-                        :class="cn('flex h-(--row-h) w-full items-center gap-1.5 pr-2 text-left', selectedOid === row.entry.target ? 'row-selected' : 'hover:bg-row-hover')"
+                        :class="cn('relative isolate flex h-(--row-h) w-full items-center gap-1.5 pr-2 text-left', selectedOid === row.entry.target ? 'row-selected' : 'hover:bg-row-hover')"
                         :style="indent(32, row.depth)"
                         @click="reveal(row.entry)"
                         @dblclick="checkoutOnDoubleClick(row.entry)"
                         @keydown.enter="reveal(row.entry)"
                       >
+                        <span
+                          v-if="pings.has(row.entry.fullName)"
+                          :key="pings.get(row.entry.fullName)"
+                          class="branch-ping absolute inset-y-px right-1 -z-10"
+                          :style="pingStyle(row.entry, 32, row.depth, pings.get(row.entry.fullName)!)"
+                          aria-hidden="true"
+                        />
                         <!-- The same empty 12 pixels a local branch row has where its checked-out
                              dot goes: the tag then lines up with the icons of the folders beside
                              it, and a branch in a folder sits in under the folder's name. -->
