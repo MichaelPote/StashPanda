@@ -13,7 +13,7 @@ import EmptyState from "@/components/shell/EmptyState.vue";
 import { useFind, type FindHit } from "@/composables/useFind";
 import { useVirtualRows } from "@/composables/useVirtualRows";
 import { diffRowPx, diffTextStyle, displayLength, resolveDiffFont } from "@/lib/diff/font";
-import { highlightPair, noDiffMessage, parseUnified, type DiffLine, type HighlightedPair, type Segment } from "@/lib/diff/parseUnified";
+import { highlightPair, noDiffMessage, parseUnified, type DiffLine, type HiddenDiff, type HighlightedPair, type Segment } from "@/lib/diff/parseUnified";
 import { findInText, glyphClass, markFound, scrollSidewaysTo } from "@/lib/diff/find";
 import { pairBudget, pairByPosition, pairQuickly, type LinePair, type PendingBlock } from "@/lib/diff/pairLines";
 import { matchBlocks } from "@/lib/diff/pairLinesAsync";
@@ -84,6 +84,11 @@ const diff = shallowRef<DiffText | null>(null);
  * colours follow this, so the old text never takes the new file's language meanwhile.
  */
 const diffPath = ref<string | null>(null);
+/**
+ * When "Ignore whitespace" or "Ignore CR at EOL" left the diff with no lines, the same diff
+ * without them, so the empty panel can say what they hid instead of "No differences to show".
+ */
+const hidden = shallowRef<HiddenDiff | null>(null);
 const loading = ref(false);
 const error = ref<string | null>(null);
 let request = 0;
@@ -97,6 +102,7 @@ async function load(refresh = false): Promise<void> {
   const id = (request += 1);
   if (!file) {
     diff.value = null;
+    hidden.value = null;
     diffPath.value = null;
     error.value = null;
     loading.value = false;
@@ -115,9 +121,35 @@ async function load(refresh = false): Promise<void> {
       }),
     );
     if (id !== request) return;
-    if (refresh && diffPath.value === file.path && diff.value?.text === result.text && diff.value.isBinary === result.isBinary) return;
+    const ignoring = { ignoreWhitespace: ignoreWhitespace.value, ignoreCrAtEol: ignoreCrAtEol.value };
+    let hiddenResult: HiddenDiff | null = null;
+    if ((ignoring.ignoreWhitespace || ignoring.ignoreCrAtEol) && !result.isBinary && result.note === null && !parseUnified(result.text).files.some((f) => f.hunks.length > 0)) {
+      try {
+        const raw = await unwrap(
+          commands.getFileDiff(props.session.key, file.target, file.path, file.oldPath ?? null, {
+            context: 0,
+            ignoreWhitespace: false,
+            ignoreCrAtEol: false,
+          }),
+        );
+        hiddenResult = { text: raw.text, truncated: raw.truncated, ...ignoring };
+      } catch {
+        // Then the panel says only that there is nothing to show.
+      }
+      if (id !== request) return;
+    }
+    if (
+      refresh &&
+      diffPath.value === file.path &&
+      diff.value?.text === result.text &&
+      diff.value.isBinary === result.isBinary &&
+      hidden.value?.text === hiddenResult?.text
+    ) {
+      return;
+    }
     const sameFile = refresh && diffPath.value === file.path;
     diff.value = result;
+    hidden.value = hiddenResult;
     diffPath.value = file.path;
     error.value = null;
     if (!sameFile) {
@@ -127,6 +159,7 @@ async function load(refresh = false): Promise<void> {
   } catch (e) {
     if (id !== request) return;
     diff.value = null;
+    hidden.value = null;
     diffPath.value = null;
     error.value = errorMessage(e);
   } finally {
@@ -1331,7 +1364,7 @@ function toggleContext(value: string): void {
     <EmptyState v-if="!selected" message="Select a file to see its changes." />
     <EmptyState v-else-if="error" :message="error" class="text-destructive" />
     <EmptyState v-else-if="diff && diff.isBinary" message="Binary file" />
-    <EmptyState v-else-if="diff && rowCount === 0 && !loading" :message="noDiffMessage(diff.note, parsed)" />
+    <EmptyState v-else-if="diff && rowCount === 0 && !loading" :message="noDiffMessage(diff.note, parsed, hidden)" />
 
     <template v-else>
       <div

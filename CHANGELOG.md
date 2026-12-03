@@ -5,6 +5,8 @@ release moves those lines under its version number.
 
 ## Unreleased
 
+- Point out a branch that a fetch, pull or sync brought in, the automatic fetch included: the Branches panel opens the folder it is in and draws a pill in its lane colour around its row, which fades away over ten seconds. The branches of a remote fetched for the first time are not pointed out, since every one of them is new
+- Say what changed when "Ignore whitespace" or "Ignore CR at EOL" leaves a changed file's diff empty, instead of "No differences to show": for example "Line endings changed from CRLF to LF on 40 lines", indentation changed from tabs to spaces, whitespace removed from the end of lines, or a line break added at the end of the file
 - Keep a dialog's contents inside the dialog: a long commit subject in a commit dropdown, such as the one in Move Tag, widened its column past the dialog's edge, taking the notes under it along. The subject is now cut short with "…", and the text under it wraps
 
 ## 0.6.12 (2026-11-27)

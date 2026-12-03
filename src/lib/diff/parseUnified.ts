@@ -166,10 +166,164 @@ export function parseUnified(text: string): ParsedDiff {
 const EXECUTABLE = "100755";
 
 /**
- * What the diff panel says for a listed file whose diff has no lines: why there are none, where
- * that is known.
+ * The diff of a file whose diff came back empty because "Ignore whitespace" or "Ignore CR at
+ * EOL" was on: the same diff again with neither, and no context lines.
  */
-export function noDiffMessage(note: DiffNote | null, parsed: ParsedDiff | null): string {
+export interface HiddenDiff {
+  /** The unified diff text, with each line's `\r` kept. */
+  text: string;
+  /** The diff was cut short, so the counts are only the lines it reached. */
+  truncated: boolean;
+  /** The diff header's buttons that were on. */
+  ignoreWhitespace: boolean;
+  ignoreCrAtEol: boolean;
+}
+
+type LineEnd = "CRLF" | "LF" | "none";
+
+interface SideLine {
+  /** The line without its line break. */
+  text: string;
+  end: LineEnd;
+}
+
+const lineCount = (n: number): string => `${n} ${n === 1 ? "line" : "lines"}`;
+
+/** Leading whitespace, the text between, and trailing whitespace. */
+function splitSpace(text: string): [string, string, string] {
+  const lead = /^[ \t]*/.exec(text)?.[0] ?? "";
+  const rest = text.slice(lead.length);
+  const trail = /[ \t]*$/.exec(rest)?.[0] ?? "";
+  return [lead, rest.slice(0, rest.length - trail.length), trail];
+}
+
+/** Tells apart a change between tabs and spaces from any other change of indentation. */
+function indentKind(before: string, after: string): "tabsToSpaces" | "spacesToTabs" | "other" {
+  if (before.includes("\t") && !after.includes("\t") && after.length > 0) return "tabsToSpaces";
+  if (after.includes("\t") && !before.includes("\t") && before.length > 0) return "spacesToTabs";
+  return "other";
+}
+
+/**
+ * What changed in a file whose only changes are ones "Ignore whitespace" or "Ignore CR at EOL"
+ * hides, worked out from the diff without them: each removed line is set against the added line
+ * at the same place in its hunk, which is how Git pairs them when only whitespace differs.
+ * Null when the diff has no hunk, so there is nothing hidden to describe. `otherwise` is for
+ * when another change has already been named.
+ */
+export function hiddenChangeMessage(hidden: HiddenDiff, otherwise = false): string | null {
+  // Line endings as "CRLF → LF", with how many lines each.
+  const ends = new Map<string, number>();
+  // Set inside `flush`, which TypeScript does not follow, so the type is given with `as`.
+  let finalBreak = null as "added" | "removed" | null;
+  let tabsToSpaces = 0;
+  let spacesToTabs = 0;
+  let indent = 0;
+  let trailingAdded = 0;
+  let trailingRemoved = 0;
+  let trailingChanged = 0;
+  let inside = 0;
+  // Lines Git could not pair one for one, so their change is not named.
+  let unpaired = 0;
+  let hunks = 0;
+
+  let inHunk = false;
+  let dels: SideLine[] = [];
+  let adds: SideLine[] = [];
+  let last: SideLine | null = null;
+
+  const flush = (): void => {
+    if (dels.length !== adds.length) {
+      unpaired += Math.max(dels.length, adds.length);
+    } else {
+      dels.forEach((old, i) => {
+        const next = adds[i];
+        if (old.end !== next.end) {
+          if (old.end === "none") finalBreak = "added";
+          else if (next.end === "none") finalBreak = "removed";
+          else ends.set(`${old.end} to ${next.end}`, (ends.get(`${old.end} to ${next.end}`) ?? 0) + 1);
+        }
+        if (old.text === next.text) return;
+        const [oldLead, oldCore, oldTrail] = splitSpace(old.text);
+        const [newLead, newCore, newTrail] = splitSpace(next.text);
+        if (oldLead !== newLead) {
+          const kind = indentKind(oldLead, newLead);
+          if (kind === "tabsToSpaces") tabsToSpaces += 1;
+          else if (kind === "spacesToTabs") spacesToTabs += 1;
+          else indent += 1;
+        }
+        if (oldTrail !== newTrail) {
+          if (oldTrail === "") trailingAdded += 1;
+          else if (newTrail === "") trailingRemoved += 1;
+          else trailingChanged += 1;
+        }
+        if (oldCore !== newCore) inside += 1;
+      });
+    }
+    dels = [];
+    adds = [];
+    last = null;
+  };
+
+  for (const raw of hidden.text.split("\n")) {
+    if (raw.startsWith("@@ ")) {
+      flush();
+      inHunk = true;
+      hunks += 1;
+      continue;
+    }
+    if (!inHunk) continue;
+    const marker = raw.charAt(0);
+    if (marker === "-" || marker === "+") {
+      const body = raw.slice(1);
+      const line: SideLine = body.endsWith("\r") ? { text: body.slice(0, -1), end: "CRLF" } : { text: body, end: "LF" };
+      (marker === "-" ? dels : adds).push(line);
+      last = line;
+    } else if (marker === "\\") {
+      // `\ No newline at end of file`: the line before ends the file with no line break.
+      if (last) last.end = "none";
+    } else {
+      flush();
+      inHunk = marker === " ";
+    }
+  }
+  flush();
+  if (hunks === 0) return null;
+
+  const atLeast = hidden.truncated ? "at least " : "";
+  const parts: string[] = [];
+  if (ends.size > 0) {
+    const each = [...ends].map(([change, n]) => `from ${change} on ${atLeast}${lineCount(n)}`);
+    parts.push(`Line endings changed ${each.join(" and ")}.`);
+  }
+  if (finalBreak === "added") parts.push("A line break was added at the end of the file.");
+  if (finalBreak === "removed") parts.push("The line break at the end of the file was removed.");
+  if (tabsToSpaces > 0) parts.push(`Indentation changed from tabs to spaces on ${atLeast}${lineCount(tabsToSpaces)}.`);
+  if (spacesToTabs > 0) parts.push(`Indentation changed from spaces to tabs on ${atLeast}${lineCount(spacesToTabs)}.`);
+  if (indent > 0) parts.push(`Indentation changed on ${atLeast}${lineCount(indent)}.`);
+  if (trailingAdded > 0) parts.push(`Whitespace was added at the end of ${atLeast}${lineCount(trailingAdded)}.`);
+  if (trailingRemoved > 0) parts.push(`Whitespace was removed from the end of ${atLeast}${lineCount(trailingRemoved)}.`);
+  if (trailingChanged > 0) parts.push(`Whitespace at the end of the line changed on ${atLeast}${lineCount(trailingChanged)}.`);
+  if (inside > 0) parts.push(`Spacing between words changed on ${atLeast}${lineCount(inside)}.`);
+  if (unpaired > 0) parts.push(`Whitespace changed on ${atLeast}${lineCount(unpaired)} that Git does not pair one for one.`);
+
+  const onlyEnds = tabsToSpaces + spacesToTabs + indent + trailingAdded + trailingRemoved + trailingChanged + inside + unpaired === 0;
+  // Each button hides a change of CRLF and LF alone, so turning one off would not show it.
+  const hiddenBy =
+    hidden.ignoreWhitespace && hidden.ignoreCrAtEol && onlyEnds && finalBreak === null
+      ? "is hidden by your whitespace settings"
+      : hidden.ignoreWhitespace
+        ? "is hidden by 'Ignore whitespace'"
+        : "is hidden by 'Ignore CR at EOL'";
+  const lead = `${otherwise ? "Otherwise, only" : "Only"} ${onlyEnds ? "the line endings" : "whitespace"} changed`;
+  return `${lead}, which ${hiddenBy}. ${parts.join(" ")}`.trim();
+}
+
+/**
+ * What the diff panel says for a listed file whose diff has no lines: why there are none, where
+ * that is known. `hidden` is the file's diff without the whitespace options, when they were on.
+ */
+export function noDiffMessage(note: DiffNote | null, parsed: ParsedDiff | null, hidden: HiddenDiff | null = null): string {
   if (note === "nestedRepository") {
     return "This folder is a Git repository of its own, so Git does not list its files here. Adding the folder would record it as a submodule.";
   }
@@ -177,12 +331,15 @@ export function noDiffMessage(note: DiffNote | null, parsed: ParsedDiff | null):
     return "The submodule has files it does not track. Git counts them as a change to the submodule, but they have no diff here; open the submodule to see them.";
   }
   const mode = parsed?.files.find((f) => f.oldMode !== null && f.newMode !== null);
+  const whitespace = hidden ? hiddenChangeMessage(hidden, mode !== undefined) : null;
   if (mode?.oldMode && mode.newMode) {
     const executable =
       mode.newMode === EXECUTABLE ? " The file is now executable." : mode.oldMode === EXECUTABLE ? " The file is no longer executable." : "";
+    // The mode and hidden whitespace can change together; say both.
+    if (whitespace) return `The file mode changed, from ${mode.oldMode} to ${mode.newMode}.${executable} ${whitespace}`;
     return `Only the file mode changed, from ${mode.oldMode} to ${mode.newMode}.${executable}`;
   }
-  return "No differences to show.";
+  return whitespace ?? "No differences to show.";
 }
 
 export interface Segment {
