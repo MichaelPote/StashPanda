@@ -170,25 +170,45 @@ pub fn resolve_target(spec: &SshSpec, connection: &Connection) -> Result<SshTarg
         _ => (None, None, None, None),
     };
     let alias = c_host.unwrap_or_else(|| spec.host.clone());
-    let cfg = russh_config::parse_home(&alias).ok();
-    if let Some(c) = &cfg {
-        if c.host_config.proxy_command.is_some() || c.host_config.proxy_jump.is_some() {
+    let cfg = russh_config::parse_home(&alias).ok().map(|c| c.host_config);
+    combine_target(&alias, spec, c_user, c_port, c_identity, cfg.as_ref())
+}
+
+/// Combine the repo's explicit settings, the SSH URL and the `~/.ssh/config` entries that
+/// match `alias`. The repo's settings win, then the URL, then the config file, as with
+/// `ssh` itself.
+fn combine_target(
+    alias: &str,
+    spec: &SshSpec,
+    c_user: Option<String>,
+    c_port: Option<u16>,
+    c_identity: Option<String>,
+    cfg: Option<&russh_config::HostConfig>,
+) -> Result<SshTarget> {
+    if let Some(c) = cfg {
+        if c.proxy_command.is_some() || c.proxy_jump.is_some() {
             return Err(GitError::SshUnsupportedFeature { feature: format!("ProxyCommand/ProxyJump for host {alias}") });
         }
     }
-    let host = cfg.as_ref().map(|c| c.host_name.clone()).filter(|h| !h.is_empty()).unwrap_or_else(|| alias.clone());
+    // The values the file gives are in `HostConfig`. `russh_config::Config::host_name`,
+    // `user` and `port` only repeat what was asked for, so they never hold the file's values.
+    let host = cfg
+        .and_then(|c| c.hostname.clone())
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())
+        .unwrap_or_else(|| alias.to_string());
     let user = c_user
         .or_else(|| spec.user.clone())
-        .or_else(|| cfg.as_ref().and_then(|c| c.user.clone()))
+        .or_else(|| cfg.and_then(|c| c.user.clone()))
         .or_else(|| std::env::var("USER").ok())
         .or_else(|| std::env::var("USERNAME").ok())
         .unwrap_or_else(|| "root".to_string());
-    let port = c_port.or(spec.port).or_else(|| cfg.as_ref().and_then(|c| c.port)).unwrap_or(22);
+    let port = c_port.or(spec.port).or_else(|| cfg.and_then(|c| c.port)).unwrap_or(22);
     let mut identity_files: Vec<PathBuf> = Vec::new();
     if let Some(f) = c_identity.filter(|f| !f.trim().is_empty()) {
         identity_files.push(PathBuf::from(f));
     }
-    if let Some(files) = cfg.as_ref().and_then(|c| c.host_config.identity_file.clone()) {
+    if let Some(files) = cfg.and_then(|c| c.identity_file.clone()) {
         identity_files.extend(files);
     }
     // russh-config does not expose IdentitiesOnly; an explicit identity file implies it.
@@ -579,4 +599,45 @@ async fn try_agent(
         }
     }
     Some(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONFIG: &str = "Host box\n  HostName 192.0.2.7\n  User deploy\n  Port 2222\n  IdentityFile ~/.ssh/box\n\nHost *\n  User fallback\n";
+
+    fn spec(user: Option<&str>, host: &str, port: Option<u16>) -> SshSpec {
+        SshSpec { user: user.map(str::to_string), host: host.to_string(), port, path: "/srv/repo".to_string() }
+    }
+
+    fn host_config(alias: &str) -> russh_config::HostConfig {
+        russh_config::parse(CONFIG, alias).unwrap().host_config
+    }
+
+    #[test]
+    fn alias_takes_host_name_user_and_port_from_the_config() {
+        let cfg = host_config("box");
+        let t = combine_target("box", &spec(None, "box", None), None, None, None, Some(&cfg)).unwrap();
+        assert_eq!(t.host, "192.0.2.7");
+        assert_eq!(t.user, "deploy");
+        assert_eq!(t.port, 2222);
+        assert_eq!(t.identity_files.len(), 1);
+    }
+
+    #[test]
+    fn url_and_repo_settings_win_over_the_config() {
+        let cfg = host_config("box");
+        let t = combine_target("box", &spec(Some("git"), "box", Some(22)), None, None, None, Some(&cfg)).unwrap();
+        assert_eq!((t.host.as_str(), t.user.as_str(), t.port), ("192.0.2.7", "git", 22));
+        let t = combine_target("box", &spec(Some("git"), "box", Some(22)), Some("me".into()), Some(2200), None, Some(&cfg)).unwrap();
+        assert_eq!((t.user.as_str(), t.port), ("me", 2200));
+    }
+
+    #[test]
+    fn host_without_a_host_name_keeps_its_own_name() {
+        let cfg = host_config("example.org");
+        let t = combine_target("example.org", &spec(None, "example.org", None), None, None, None, Some(&cfg)).unwrap();
+        assert_eq!((t.host.as_str(), t.user.as_str(), t.port), ("example.org", "fallback", 22));
+    }
 }
