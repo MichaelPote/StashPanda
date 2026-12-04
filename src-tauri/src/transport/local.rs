@@ -308,4 +308,18 @@ mod tests {
         assert_eq!(wslenv(&env, Some(String::new())), "GIT_TERMINAL_PROMPT:LC_ALL");
         assert_eq!(wslenv(&env, Some("USERPROFILE/p:TERM".into())), "GIT_TERMINAL_PROMPT:LC_ALL:USERPROFILE/p:TERM");
     }
+
+    /// A process that exits without reading its input still gives its exit code and stderr,
+    /// not a broken pipe. 4 MB is far more than a pipe holds, so the write always hits it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_process_that_ignores_its_input_still_reports_its_exit() {
+        use crate::transport::paths::IdentityMapper;
+        let t = LocalTransport { git: "git".into(), mapper: Box::new(IdentityMapper), windows_git_from_linux: false };
+        let mut cmd = Cmd::git("t", vec!["-c".into(), "echo refused >&2; exit 3".into()]).stdin_bytes(vec![b'x'; 4 << 20]);
+        cmd.program = Program::Other("sh".into());
+        let out = t.run(cmd).await.unwrap();
+        assert_eq!(out.exit_code, Some(3));
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "refused\n");
+    }
 }

@@ -262,7 +262,7 @@ impl GitClient {
         stdout_bytes: &mut u64,
         on_stdout: &mut (dyn FnMut(&[u8]) + Send),
     ) -> Result<Output> {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::io::AsyncReadExt;
         let stdin_bytes = match &cmd.stdin {
             crate::transport::StdinMode::Bytes(b) => Some(b.clone()),
             _ => None,
@@ -273,9 +273,8 @@ impl GitClient {
             let mut stdout = child.stdout();
             let mut stderr = child.stderr();
             let write = async {
-                if let (Some(mut w), Some(bytes)) = (stdin.take(), stdin_bytes) {
-                    w.write_all(&bytes).await?;
-                    w.shutdown().await?;
+                if let (Some(w), Some(bytes)) = (stdin.take(), stdin_bytes) {
+                    crate::transport::feed_stdin(w, &bytes).await?;
                 }
                 Ok::<_, std::io::Error>(())
             };

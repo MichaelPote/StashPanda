@@ -330,6 +330,12 @@ pub enum TransportKind { Local, Wsl { distro: String }, Ssh { host: String } }
 passes each update to the caller, which sends it to the frontend as an `operationProgress` event.
 The `stderr` it returns keeps only the last update of each line.
 
+Bytes for a process's standard input go through `transport::feed_stdin`, in both `Transport::run`
+and the Git client's own loop. A process may exit without reading all of them: Git stopping at
+`index.lock` before it reads a commit message, or a script refusing to overwrite a key. Writing
+then fails with a broken pipe, or a closed channel over SSH, which reports the same. That error is
+ignored, so the exit code and stderr still say what went wrong.
+
 **Local** (`transport/local.rs`): `tokio::process::Command` with `kill_on_drop`. On Windows every
 process gets `CREATE_NO_WINDOW` and never inherits the app's standard input and output.
 
@@ -358,8 +364,11 @@ Linux behave the same.
   alias, and the repository's own settings override it; then the SSH agent (`SSH_AUTH_SOCK`, or
   the `\\.\pipe\openssh-ssh-agent` named pipe on Windows); then identity files in any format the
   key manager reads, decrypted in memory after a passphrase prompt if needed; then a password,
-  only if the server offers it. `russh-config` does not expose `IdentitiesOnly`: an explicit
-  identity file implies it. A passphrase-protected default key whose passphrase is not known
+  only if the server offers it. The alias's `HostName`, `User` and `Port` are read from
+  `Config::host_config`: the fields `host_name`, `user` and `port` on `russh_config::Config`
+  itself only repeat the alias that was asked for, so reading them ignores the file.
+  `russh-config` does not expose `IdentitiesOnly`: an explicit
+  identity file implies it. `%h` and other tokens in a `HostName` are not expanded. A passphrase-protected default key whose passphrase is not known
   does not block a server that takes passwords: that server gets the password prompt, as OpenSSH
   falls back to one.
 - **Host keys** are checked against `~/.ssh/known_hosts`. An unknown host fails the open with

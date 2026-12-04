@@ -5,6 +5,10 @@ release moves those lines under its version number.
 
 ## Unreleased
 
+- Show Git's own error, such as the prompt to remove `index.lock`, when Git stops before reading what StashPanda sends it, as a long commit message or a large staged selection. StashPanda could show "Broken pipe" instead
+
+- Use the `HostName`, `User` and `Port` that `~/.ssh/config` gives a `Host` alias when a repository is opened over SSH through that alias. StashPanda used to look the alias itself up as a server name, so the open failed with "failed to lookup address information", unless the real address and user were typed into the repository's settings
+
 ## 0.6.13 (2026-12-03)
 
 - Point out a branch that a fetch, pull or sync brought in, the automatic fetch included: the Branches panel opens the folder it is in and draws a pill in its lane colour around its row, which fades away over ten seconds. The branches of a remote fetched for the first time are not pointed out, since every one of them is new

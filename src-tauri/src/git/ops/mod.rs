@@ -4377,6 +4377,27 @@ mod e2e {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Git stops at `index.lock` before reading a commit message from standard input. A message
+    /// bigger than a pipe holds must still come back as Git's own error, not a broken pipe.
+    #[tokio::test]
+    async fn git_stopping_before_its_input_still_reports_why() {
+        if which::which("git").is_err() { return; }
+        let dir = std::env::temp_dir().join(format!("stashpanda-stdin-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("a.txt"), "1\n").unwrap();
+        git(&dir, &["add", "-A"]);
+        std::fs::write(dir.join(".git/index.lock"), "").unwrap();
+        let transport: SharedTransport = Arc::new(LocalTransport { git: which::which("git").unwrap(), mapper: Box::new(IdentityMapper), windows_git_from_linux: false });
+        let info = transport.probe().await.unwrap();
+        let client = GitClient { transport, repo: NativePath(dir.to_string_lossy().into_owned()), caps: Capabilities::for_version(info.git_version), console: Arc::new(ConsoleRecorder::new(None, "ops".into(), 4096)) };
+        let req = GitReq::new("commit", ["commit", "-F", "-"]).stdin(vec![b'x'; 4 << 20]);
+        let out = client.exec_allow_failure(req).await.unwrap();
+        assert!(!out.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("index.lock"), "{}", String::from_utf8_lossy(&out.stderr));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn pull_modes_conflicts_autostash_and_cancel() {
         if which::which("git").is_err() { return; }

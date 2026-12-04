@@ -219,6 +219,21 @@ pub(crate) async fn shell_symlinks(transport: &dyn Transport, paths: &[NativePat
     Ok(found)
 }
 
+/// Writes `bytes` to a process's standard input and closes it. A process may exit without reading
+/// all of its input: a script that refuses to overwrite a file, or Git stopping at a lock file.
+/// The write then fails with a broken pipe (a closed channel over SSH reports the same), which is
+/// not an error of its own: the exit code and stderr say what happened, so it is ignored.
+pub(crate) async fn feed_stdin(mut w: Box<dyn AsyncWrite + Send + Unpin>, bytes: &[u8]) -> std::io::Result<()> {
+    let written = async {
+        w.write_all(bytes).await?;
+        w.shutdown().await
+    };
+    match written.await {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        other => other,
+    }
+}
+
 /// `write_file` for transports that reach the file through a shell on the machine that holds it
 /// (WSL, SSH): `cat > "$1"` with the bytes on standard input. The redirection truncates the
 /// existing file rather than making a new one, which is what keeps its mode.
@@ -306,9 +321,8 @@ pub trait Transport: Send + Sync {
             let mut stdout = child.stdout();
             let mut stderr = child.stderr();
             let write = async {
-                if let (Some(mut w), Some(bytes)) = (stdin.take(), stdin_bytes) {
-                    w.write_all(&bytes).await?;
-                    w.shutdown().await?;
+                if let (Some(w), Some(bytes)) = (stdin.take(), stdin_bytes) {
+                    feed_stdin(w, &bytes).await?;
                 }
                 Ok::<_, std::io::Error>(())
             };
