@@ -5,6 +5,8 @@ release moves those lines under its version number.
 
 ## Unreleased
 
+## 0.6.14 (2026-12-05)
+
 - Show Git's own error, such as the prompt to remove `index.lock`, when Git stops before reading what StashPanda sends it, as a long commit message or a large staged selection. StashPanda could show "Broken pipe" instead
 
 - Use the `HostName`, `User` and `Port` that `~/.ssh/config` gives a `Host` alias when a repository is opened over SSH through that alias. StashPanda used to look the alias itself up as a server name, so the open failed with "failed to lookup address information", unless the real address and user were typed into the repository's settings
